@@ -17,7 +17,7 @@ Markdown View is a small, read-only desktop app for **macOS and Linux**. It uses
 - Lets you select and copy text, search within a document, and adjust the text size.
 - Switches between rendered content and read-only, monospace Markdown source using **Show Markdown** / **Show Rendered** in the toolbar.
 - Opens multiple files in separate windows and resolves relative links against the document's folder.
-- On macOS, **Edit** opens an embedded terminal below the document and launches Claude Code or Codex in its folder, with the displayed file as the default context unless disabled in Settings. Saves refresh the preview automatically while the session exists. [Editing terminal details](docs/embedded-terminal.md).
+- On macOS, **Edit** opens an embedded terminal below the document and launches the built-in Pi agent (or your own Claude Code or Codex) in its folder, with the displayed file as the default context unless disabled in Settings. Saves refresh the preview automatically while the session exists. [Editing terminal details](docs/embedded-terminal.md).
 - On macOS, includes a **Quick Look extension** for Finder's Space-bar preview and an installer that makes it your default Markdown opener.
 - Reading alone does no recurring work while idle. Reload changed files manually, or use automatic refresh during an editing session.
 
@@ -27,13 +27,13 @@ Get the files from the [latest release](https://github.com/geirfreysson/markdown
 
 | Platform | Download | Requirements |
 | --- | --- | --- |
-| macOS | `.dmg` with installer, or `.zip` with the app | macOS 13+, Apple Silicon or Intel |
+| macOS | `.dmg` with installer, or `.zip` with the app: `arm64` for Apple Silicon, `x86_64` for Intel | macOS 13+ |
 | Debian / Ubuntu | `.deb` | x86_64; Ubuntu 22.04+ or compatible |
 | Other Linux distributions | `.tar.gz` | x86_64; GTK 3.24+, GLib 2.66+, glibc 2.34+ |
 
 ### macOS
 
-1. Download and open the `.dmg`.
+1. Download and open the `.dmg` for your Mac's processor.
 2. Run **install.command** inside it. It installs the app in `~/Applications`, registers Quick Look, and makes Markdown View the default opener for Markdown files.
 3. Select an `.md` file in Finder and press **Space** to preview it. **Double-click** to open it in Markdown View.
 
@@ -117,7 +117,7 @@ macOS loads and renders files off the main thread. Linux renders on the main thr
 
 ### macOS
 
-Requires Apple's command-line tools (`xcode-select --install`), Python 3, and network access for the first build. The build script fetches pinned Ghostty and Zig dependencies into `build/deps/`; full Xcode is unnecessary:
+Requires Apple's command-line tools (`xcode-select --install`), Python 3, and network access for the first build. The build fetches pinned Ghostty, Zig, and Pi dependencies into `build/deps/`; full Xcode is unnecessary:
 
 ```sh
 git clone https://github.com/geirfreysson/markdown-view.git
@@ -126,7 +126,7 @@ make
 open "build/Markdown View.app" --args "$PWD/tests/sample.md"
 ```
 
-`make install` installs the app and configures Finder integration. For an Intel + Apple Silicon universal build:
+`make install` installs the app and configures Finder integration. To build for both Intel and Apple Silicon (`make package` then writes one download per processor, because Pi is about 100 MB for each):
 
 ```sh
 make clean
@@ -171,7 +171,7 @@ On macOS:
 
 `src/render.c` is the shared Markdown-to-text renderer. `src/native.m` supplies AppKit attributed text to both the macOS app and Quick Look extension. `src/linux.c` supplies the GTK interface. `scripts/` contains installation, signing, notarization, and release packaging; `.github/workflows/build.yml` builds, tests, and publishes downloads.
 
-Markdown parsing uses vendored [MD4C 0.5.2](https://github.com/mity/md4c), with its [MIT license](vendor/md4c/LICENSE.md). The macOS terminal statically links pinned Ghostty. There are no runtime package downloads or dependency installation steps inside the app; editing agents are installed separately.
+Markdown parsing uses vendored [MD4C 0.5.2](https://github.com/mity/md4c), with its [MIT license](vendor/md4c/LICENSE.md). The macOS terminal statically links pinned Ghostty. The macOS app bundles the [Pi](https://github.com/earendil-works/pi) agent with ripgrep and fd, pinned and checksum-verified by `scripts/vendor-pi.sh`; there are no dependency installation steps inside the app. Claude Code and Codex are optional and installed separately.
 
 ## Apple signing setup
 

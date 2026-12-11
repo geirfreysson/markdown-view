@@ -17,7 +17,9 @@
 - (NSString *)screenText;
 @end
 
-BOOL mdv_terminal_settings(NSWindow *parent, BOOL firstUse);
+BOOL mdv_terminal_settings(NSWindow *parent);
+/* The chosen agent: "pi" (bundled, the default), "claude", or "codex". */
+NSString *mdv_selected_agent(void);
 NSString *mdv_shell_quote(NSString *value);
 void mdv_resolve_agent(NSString *agent, NSString *override, void (^completion)(NSString *,NSDictionary *,NSString *));
 

@@ -45,10 +45,10 @@ static void verifyDocumentContext(NSURL *document) {
     assert([context containsString:@"already established conversation target take precedence"]);
     assert([context containsString:@"Wait for the user's request"]);
     NSString *fixture=[[[NSFileManager defaultManager] currentDirectoryPath] stringByAppendingPathComponent:@"tests/fake_agent.sh"];
-    for(NSString *agent in @[@"claude",@"codex"]) {
+    for(NSString *agent in @[@"pi",@"claude",@"codex"]) {
         NSArray *arguments=prepare(agent,fixture,document,YES,NULL);
         assert(arguments.count==2);
-        if([agent isEqualToString:@"claude"]) {
+        if(![agent isEqualToString:@"codex"]) {
             assert([arguments[0] isEqualToString:@"--append-system-prompt"]);
             assert([arguments[1] isEqualToString:context]);
         } else {
@@ -76,6 +76,35 @@ static void verifyDocumentContext(NSURL *document) {
     }
     NSString *error=nil;
     assert(!prepare(@"codex",@"/bin/false",document,YES,&error)); assert(error.length);
+}
+// The bundled agent starts from the app's own files, in its own settings folder, whatever
+// the user has installed or configured. Submits no task.
+static void verifyBundledPi(Viewer *viewer, NSString *directory) {
+    NSString *settings=[directory stringByAppendingPathComponent:@"pi ' settings"];
+    setenv("MDV_PI_DIR",settings.UTF8String,1); setenv("PI_OFFLINE","1",1);
+    setenv("PI_PACKAGE_DIR","/does/not/exist",1);
+    [NSUserDefaults.standardUserDefaults setVolatileDomain:@{@"TerminalAgent":@"unknown",@"TerminalDocumentContext":@YES} forName:NSArgumentDomain];
+    assert([mdv_selected_agent() isEqualToString:@"pi"]);
+    __block BOOL done=NO; __block NSString *program=nil; __block NSDictionary *environment=nil;
+    mdv_resolve_agent(@"pi",@"/does/not/exist",^(NSString *path,NSDictionary *env,NSString *error) {
+        assert(!error); program=path; environment=env; done=YES;
+    });
+    assert(await(^BOOL { return done; }));
+    assert([program hasPrefix:NSBundle.mainBundle.resourcePath]);
+    assert([environment[@"PI_CODING_AGENT_DIR"] isEqualToString:settings] && !environment[@"PI_PACKAGE_DIR"]);
+    NSString *tools=[environment[@"PATH"] componentsSeparatedByString:@":"].firstObject;
+    for(NSString *tool in @[@"rg",@"fd"]) assert([[NSFileManager defaultManager] isExecutableFileAtPath:[tools stringByAppendingPathComponent:tool]]);
+    [viewer edit:nil];
+    assert(await(^BOOL { return viewer.terminal.running && [viewer.terminal.status isEqualToString:@"Pi"]; }));
+    BOOL ready=await(^BOOL { return [viewer.terminal.screenText rangeOfString:@"/login" options:NSCaseInsensitiveSearch].location!=NSNotFound; });
+    if(!ready) fprintf(stderr,"Pi screen: %s\n",viewer.terminal.screenText.UTF8String);
+    assert(ready && viewer.terminal.running);
+    pump(0.3); NSView *view=viewer.window.contentView;
+    NSBitmapImageRep *bitmap=[view bitmapImageRepForCachingDisplayInRect:view.bounds];
+    [view cacheDisplayInRect:view.bounds toBitmapImageRep:bitmap];
+    [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:@"build/pi-preview.png" atomically:YES];
+    [viewer stopTerminal:nil];
+    unsetenv("PI_PACKAGE_DIR");
 }
 int main(int argc, const char **argv) {
     @autoreleasepool {
@@ -239,9 +268,10 @@ int main(int argc, const char **argv) {
             [viewer hideTerminal:nil]; [viewer edit:nil]; assert(viewer.terminal.usesDocumentContext);
             [viewer stopTerminal:nil];
         }
+        verifyBundledPi(viewer,directory);
         [viewer.window close];
         [[NSFileManager defaultManager] removeItemAtPath:directory error:nil];
-        puts("Terminal checks passed: document context, preserved Codex instructions, agent launch, cwd, input, resize, hide/show, independent windows, live saves, invalid saves, source mode, process cleanup, exit, and missing executable.");
+        puts("Terminal checks passed: document context, preserved Codex instructions, agent launch, bundled Pi, cwd, input, resize, hide/show, independent windows, live saves, invalid saves, source mode, process cleanup, exit, and missing executable.");
     }
     return 0;
 }

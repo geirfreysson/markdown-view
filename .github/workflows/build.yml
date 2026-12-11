@@ -26,6 +26,9 @@ jobs:
             [[ " $binary_archs " == *" arm64 "* ]]
             [[ " $binary_archs " == *" x86_64 "* ]]
           done
+          for pi_arch in arm64 x86_64; do
+            lipo "build/Markdown View.app/Contents/Resources/pi/$pi_arch/pi" -verify_arch "$pi_arch"
+          done
       - name: Check renderer memory safety
         run: |
           cc -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Isrc -Ivendor/md4c tests/test_render.c src/render.c vendor/md4c/md4c.c -o build/test-sanitize

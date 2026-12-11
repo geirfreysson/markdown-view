@@ -13,6 +13,28 @@ NSString *mdv_shell_quote(NSString *value) {
     return [NSString stringWithFormat:@"'%@'",[value stringByReplacingOccurrencesOfString:@"'" withString:@"'\\''"]];
 }
 static NSString *agentKey(NSString *agent) { return [@"TerminalExecutable." stringByAppendingString:agent]; }
+static NSArray<NSString *> *agentIDs(void) { return @[@"pi",@"claude",@"codex"]; }
+static NSString *agentName(NSString *agent) { return @{@"pi":@"Pi",@"claude":@"Claude Code",@"codex":@"Codex"}[agent]; }
+NSString *mdv_selected_agent(void) {
+    NSString *agent=[NSUserDefaults.standardUserDefaults stringForKey:@"TerminalAgent"];
+    return agent && [agentIDs() containsObject:agent]?agent:@"pi";
+}
+// Pi ships inside the app, one folder per processor (scripts/vendor-pi.sh).
+static NSString *bundledPi(void) {
+#if defined(__arm64__)
+    NSString *architecture=@"arm64";
+#else
+    NSString *architecture=@"x86_64";
+#endif
+    return [NSString pathWithComponents:@[NSBundle.mainBundle.resourcePath,@"pi",architecture,@"pi"]];
+}
+// Sign-ins, settings, and sessions stay separate from a pi the user installed (~/.pi/agent).
+static NSString *piDirectory(void) {
+    NSString *override=NSProcessInfo.processInfo.environment[@"MDV_PI_DIR"]; // Tests.
+    if(override.length) return override;
+    NSString *support=NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory,NSUserDomainMask,YES).firstObject;
+    return [support stringByAppendingPathComponent:@"Markdown View/pi"];
+}
 static BOOL executable(NSString *path) {
     BOOL directory=NO;
     return path.isAbsolutePath && [[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&directory] && !directory && [[NSFileManager defaultManager] isExecutableFileAtPath:path];
@@ -56,12 +78,25 @@ void mdv_resolve_agent(NSString *agent, NSString *override, void (^completion)(N
             NSString *paths=[NSString stringWithFormat:@"%@:%@/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",env[@"PATH"]?:@"",NSHomeDirectory()];
             env[@"PATH"]=paths;
             NSString *path=override.length?override.stringByExpandingTildeInPath:nil;
-            if(!path) for(NSString *folder in [paths componentsSeparatedByString:@":"]) {
+            BOOL bundled=[agent isEqualToString:@"pi"];
+            if(bundled) {
+                path=bundledPi();
+                NSString *tools=[path.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"bin"];
+                env[@"PATH"]=[NSString stringWithFormat:@"%@:%@",tools,paths];
+                env[@"PI_CODING_AGENT_DIR"]=piDirectory();
+                env[@"PI_SKIP_VERSION_CHECK"]=@"1"; // Pi is updated with the app.
+                // A user's own pi setup must not redirect the bundled copy.
+                for(NSString *key in @[@"PI_PACKAGE_DIR",@"PI_CODING_AGENT_SESSION_DIR"]) [env removeObjectForKey:key];
+                [[NSFileManager defaultManager] createDirectoryAtPath:piDirectory() withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:nil];
+                // First run only: skip pi's full-screen Radius promotion, so Edit opens on a prompt.
+                // Exclusive creation never replaces settings pi or the user wrote.
+                [[@"{\n  \"radiusIntroShown\": true\n}\n" dataUsingEncoding:NSUTF8StringEncoding] writeToFile:[piDirectory() stringByAppendingPathComponent:@"settings.json"] options:NSDataWritingWithoutOverwriting error:nil];
+            } else if(!path) for(NSString *folder in [paths componentsSeparatedByString:@":"]) {
                 if(!folder.isAbsolutePath) continue;
                 NSString *candidate=[folder stringByAppendingPathComponent:agent];
                 if(executable(candidate)) { path=candidate; break; }
             }
-            NSString *error=executable(path)?nil:[NSString stringWithFormat:@"%@ could not be found. Install it, or choose its executable in Settings.",agent];
+            NSString *error=executable(path)?nil:bundled?@"This copy of Markdown View has no built-in Pi for this Mac’s processor. Install the matching download, or choose another agent in Settings.":[NSString stringWithFormat:@"%@ could not be found. Install it, or choose its executable in Settings.",agent];
             dispatch_async(dispatch_get_main_queue(),^{ completion(error?nil:path,env,error); });
         }
     });
@@ -142,7 +177,7 @@ void mdv_prepare_agent(NSString *agent, NSString *executablePath, NSURL *url, NS
             NSMutableArray *arguments=[NSMutableArray new]; NSString *error=nil;
             if(contextEnabled) {
                 NSString *context=mdv_document_instructions(url);
-                if([agent isEqualToString:@"claude"]) [arguments addObjectsFromArray:@[@"--append-system-prompt",context]];
+                if(![agent isEqualToString:@"codex"]) [arguments addObjectsFromArray:@[@"--append-system-prompt",context]];
                 else {
                     NSString *existing=codexInstructions(executablePath,url.URLByDeletingLastPathComponent,environment,&error);
                     if(!error) {
@@ -171,16 +206,16 @@ void mdv_prepare_agent(NSString *agent, NSString *executablePath, NSURL *url, NS
     if([panel runModal]==NSModalResponseOK) (sender.tag?self.codexPath:self.claudePath).stringValue=panel.URL.path;
 }
 @end
-BOOL mdv_terminal_settings(NSWindow *parent, BOOL firstUse) {
+BOOL mdv_terminal_settings(NSWindow *parent) {
     (void)parent;
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
-    NSAlert *alert=[NSAlert new]; alert.messageText=firstUse?@"Choose your editing agent":@"Editing Settings";
-    alert.informativeText=@"Edit opens the selected agent in this file’s folder. Existing sessions keep their current settings. Leave executable paths blank to find them automatically.";
-    [alert addButtonWithTitle:firstUse?@"Save and Open":@"Save"]; [alert addButtonWithTitle:@"Cancel"];
+    NSAlert *alert=[NSAlert new]; alert.messageText=@"Editing Settings";
+    alert.informativeText=@"Edit opens the selected agent in this file’s folder. Pi is included; type /login in it to connect a model provider. Pi edits files and runs commands without asking first. Claude Code and Codex must be installed separately: leave their paths blank to find them automatically.\n\nExisting sessions keep their current settings.";
+    [alert addButtonWithTitle:@"Save"]; [alert addButtonWithTitle:@"Cancel"];
     NSView *form=[[NSView alloc] initWithFrame:NSMakeRect(0,0,480,148)];
     NSPopUpButton *choice=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(120,112,240,28) pullsDown:NO];
-    [choice addItemsWithTitles:@[@"Claude Code",@"Codex"]];
-    if([[defaults stringForKey:@"TerminalAgent"] isEqualToString:@"codex"]) [choice selectItemAtIndex:1];
+    [choice addItemsWithTitles:@[@"Pi (built in)",@"Claude Code",@"Codex"]];
+    [choice selectItemAtIndex:(NSInteger)[agentIDs() indexOfObject:mdv_selected_agent()]];
     [form addSubview:choice];
     NSTextField *label=[NSTextField labelWithString:@"Default agent"]; label.frame=NSMakeRect(0,116,115,20); [form addSubview:label];
     MdvTerminalSettings *actions=[MdvTerminalSettings new];
@@ -197,7 +232,7 @@ BOOL mdv_terminal_settings(NSWindow *parent, BOOL firstUse) {
     alert.accessoryView=form;
     if([alert runModal]!=NSAlertFirstButtonReturn) return NO;
     [defaults setBool:context.state==NSControlStateValueOn forKey:@"TerminalDocumentContext"];
-    [defaults setObject:choice.indexOfSelectedItem?@"codex":@"claude" forKey:@"TerminalAgent"];
+    [defaults setObject:agentIDs()[(NSUInteger)choice.indexOfSelectedItem] forKey:@"TerminalAgent"];
     [defaults setObject:actions.claudePath.stringValue forKey:agentKey(@"claude")];
     [defaults setObject:actions.codexPath.stringValue forKey:agentKey(@"codex")];
     return YES;
@@ -447,8 +482,7 @@ static BOOL initializeTerminal(void) {
 - (void)startForDocument:(NSURL *)url {
     (void)self.view; if(self.hasSession) { [self focusTerminal]; return; }
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
-    NSString *agent=[defaults stringForKey:@"TerminalAgent"];
-    if(!agent.length) { if(!mdv_terminal_settings(self.view.window,YES)) return; agent=[defaults stringForKey:@"TerminalAgent"]; }
+    NSString *agent=mdv_selected_agent();
     self.documentURL=url; self.usesDocumentContext=mdv_document_context_enabled();
     self.hasSession=YES; self.status=@"Starting…"; [self notify];
     NSUInteger generation=++self.generation; __weak MdvTerminalController *weak=self;
@@ -461,7 +495,7 @@ static BOOL initializeTerminal(void) {
             NSMutableString *command=[NSMutableString stringWithFormat:@"exec %@",mdv_shell_quote(path)];
             for(NSString *argument in arguments) [command appendFormat:@" %@",mdv_shell_quote(argument)];
             if([current startCommand:command directory:url.URLByDeletingLastPathComponent environment:env]) {
-                current.status=[agent isEqualToString:@"codex"]?@"Codex":@"Claude Code";
+                current.status=agentName(agent);
                 [current watchDocument]; [current focusTerminal]; [current notify];
             }
         });

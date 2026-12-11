@@ -10,16 +10,20 @@ if [[ "$(uname -s)" == Darwin ]]; then
     else
         echo 'macOS app: ad hoc signed; not Apple notarized. Explicit macOS approval may be required.' > dist/MACOS_SIGNING.txt
     fi
-    stage="$(mktemp -d)"
-    ditto 'build/Markdown View.app' "$stage/Markdown View.app"
-    cp scripts/install-macos.sh "$stage/install.command"
-    chmod +x "$stage/install.command"
-    cp README.md "$stage/README.md"
-    mkdir -p "$stage/licenses"
-    cp vendor/md4c/LICENSE.md "$stage/licenses/MD4C.md"
-    ditto -c -k --sequesterRsrc --keepParent "$stage/Markdown View.app" "dist/markdown-view-${version}-macos-universal.zip"
-    # Installer and app side by side in the disk image; install.command also sets Finder integration.
-    hdiutil create -volname 'Markdown View' -srcfolder "$stage" -format UDZO -ov "dist/markdown-view-${version}-macos-universal.dmg"
+    [[ "${MACOS_SIGNED:-0}" == 1 ]] || ./scripts/split-macos.sh
+    for app in build/release/*/'Markdown View.app'; do
+        arch="$(basename "$(dirname "$app")")"
+        stage="$(mktemp -d)"
+        ditto "$app" "$stage/Markdown View.app"
+        cp scripts/install-macos.sh "$stage/install.command"
+        chmod +x "$stage/install.command"
+        cp README.md "$stage/README.md"
+        mkdir -p "$stage/licenses"
+        cp vendor/md4c/LICENSE.md "$stage/licenses/MD4C.md"
+        ditto -c -k --sequesterRsrc --keepParent "$stage/Markdown View.app" "dist/markdown-view-${version}-macos-${arch}.zip"
+        # Installer and app side by side in the disk image; install.command also sets Finder integration.
+        hdiutil create -volname 'Markdown View' -srcfolder "$stage" -format UDZO -ov "dist/markdown-view-${version}-macos-${arch}.dmg"
+    done
 else
     arch="$(uname -m)"
     deb_arch="$(dpkg --print-architecture)"

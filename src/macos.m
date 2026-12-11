@@ -206,7 +206,7 @@ static double physicalMemoryMiB(void) {
     self.terminal.documentChanged=^{ [weak refreshFromDisk]; };
     self.terminal.sessionChanged=^{ [weak updateTerminalStatus]; };
 }
-- (void)settings:(id)sender { (void)sender; mdv_terminal_settings(self.window,NO); }
+- (void)settings:(id)sender { (void)sender; mdv_terminal_settings(self.window); }
 - (void)edit:(id)sender {
     (void)sender; if(!self.hasDocument) return;
     [self prepareTerminal];
@@ -310,7 +310,7 @@ static void menuItem(NSMenu *menu, NSString *title, SEL action, NSString *key, N
     if([panel runModal]==NSModalResponseOK) for(NSURL *url in panel.URLs) [self showURL:url];
 }
 - (BOOL)application:(NSApplication *)app openFile:(NSString *)filename { (void)app; [self showURL:[NSURL fileURLWithPath:filename]]; return YES; }
-- (void)settings:(id)sender { (void)sender; mdv_terminal_settings(nil,NO); }
+- (void)settings:(id)sender { (void)sender; mdv_terminal_settings(nil); }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)application {
     (void)application;
     for(Viewer *viewer in self.viewers) if(![viewer confirmEndSession]) return NSTerminateCancel;

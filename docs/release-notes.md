@@ -1,6 +1,6 @@
 A lightweight, native Markdown viewer for macOS and Linux.
 
-- **macOS:** Download the universal `.dmg` (Apple Silicon and Intel; macOS 12+). Open it and run `install.command` to install in `~/Applications`, make Markdown View the default Markdown opener, and register the Quick Look extension. Enable **Markdown Preview** under System Settings → General → Login Items & Extensions → Quick Look if macOS asks. The `.zip` contains just the app for manual installation.
+- **macOS:** Download the `.dmg` for your Mac: `arm64` for Apple Silicon, `x86_64` for Intel (macOS 13+). Open it and run `install.command` to install in `~/Applications`, make Markdown View the default Markdown opener, and register the Quick Look extension. Enable **Markdown Preview** under System Settings → General → Login Items & Extensions → Quick Look if macOS asks. The `.zip` contains just the app for manual installation.
 - **Debian / Ubuntu Linux (x86_64):** Download the `.deb`, then run `sudo apt install ./markdown-view-*-linux-amd64.deb`.
 - **Other Linux distributions (x86_64):** Download the `.tar.gz`. GTK 3 and GLib 2.66+ are required; the binary is built on Ubuntu 22.04 and requires glibc 2.34+.
 

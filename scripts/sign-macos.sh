@@ -36,8 +36,11 @@ identity="$(security find-identity -v -p codesigning "$keychain_path" | sed -nE 
 app='build/Markdown View.app'
 codesign --force --options runtime --timestamp --sign "$identity" "$app/Contents/MacOS/mdv-integrate"
 codesign --force --options runtime --timestamp --sign "$identity" --entitlements packaging/QuickLook.entitlements "$app/Contents/PlugIns/MarkdownPreview.appex"
-codesign --force --options runtime --timestamp --sign "$identity" "$app"
-codesign --verify --deep --strict "$app"
+for pi_dir in "$app/Contents/Resources/pi"/*/; do
+    find "$pi_dir" -type f \( -name '*.node' -o -path '*/bin/rg' -o -path '*/bin/fd' \) -exec codesign --force --options runtime --timestamp --sign "$identity" {} +
+    codesign --force --options runtime --timestamp --sign "$identity" --entitlements packaging/Pi.entitlements "${pi_dir}pi"
+done
+./scripts/split-macos.sh
 notarize() {
     local target="$1"
     xcrun notarytool submit "$target" --key "$signing_dir/api-key.p8" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" --wait --output-format json > "$signing_dir/result.json"
@@ -52,13 +55,18 @@ PY
         return 1
     fi
 }
-ditto -c -k --keepParent "$app" "$signing_dir/app.zip"
-notarize "$signing_dir/app.zip"
-xcrun stapler staple "$app"
-xcrun stapler validate "$app"
-spctl --assess --type execute "$app"
+for app in build/release/*/'Markdown View.app'; do
+    codesign --force --options runtime --timestamp --sign "$identity" "$app"
+    codesign --verify --deep --strict "$app"
+    ditto -c -k --keepParent "$app" "$signing_dir/app.zip"
+    notarize "$signing_dir/app.zip"
+    xcrun stapler staple "$app"
+    xcrun stapler validate "$app"
+    spctl --assess --type execute "$app"
+    rm "$signing_dir/app.zip"
+done
 MACOS_SIGNED=1 ./scripts/package.sh
-for dmg_path in dist/markdown-view-*-macos-universal.dmg; do
+for dmg_path in dist/markdown-view-*-macos-*.dmg; do
     codesign --force --timestamp --sign "$identity" "$dmg_path"
     notarize "$dmg_path"
     xcrun stapler staple "$dmg_path"
