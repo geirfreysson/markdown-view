@@ -4,7 +4,7 @@ On macOS 13 or later, **Edit** opens a Ghostty terminal below the document. It s
 
 ## Built-in Pi
 
-Type `/login` in Pi the first time, to connect a model provider account or API key. **Pi edits files and runs commands without asking first.** Claude Code and Codex have their own permission prompts.
+The first time, Edit shows a sign-in screen instead of starting Pi: **Sign in with ChatGPT** (a ChatGPT plan), **Use an Anthropic API Key**, or **Other Provider…**, which opens Pi for its own `/login` list. The first two run Pi's own `pi auth login` in the terminal, which opens the browser or asks for the key without showing it; Pi starts when the sign-in worked. The app never sees the password or key. It tells whether Pi is signed in by running `pi --list-models` offline. A provider API key in your shell environment, such as `ANTHROPIC_API_KEY`, also counts. **Pi edits files and runs commands without asking first.** Claude Code and Codex have their own permission prompts.
 
 Pi's sign-ins, settings, and sessions live in `~/Library/Application Support/Markdown View/pi`, separate from a Pi you installed yourself (`~/.pi/agent`). Deleting that folder resets it. On first run the app creates its `settings.json` with `radiusIntroShown`, which skips Pi's full-screen promotion of a paid service; existing settings are never replaced. Pi is updated with the app, so its own version check is off. It still fetches model lists from `pi.dev` and talks to the provider you choose.
 

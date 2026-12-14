@@ -5,7 +5,7 @@
 
 **Open a Markdown file. Read it.**
 
-Markdown View is a small, read-only desktop app for **macOS and Linux**. It uses native text widgets—AppKit on macOS, GTK on Linux—and a compact C parser. There is no browser engine, JavaScript runtime, editor, or background file polling.
+Markdown View is a small, read-only desktop app for **macOS and Linux**. It uses native text widgets—AppKit on macOS, GTK on Linux—and a compact C parser. There is no editor or background file polling, and a browser engine starts only to draw Mermaid diagrams on macOS.
 
 ![Markdown View rendering a document with headings, emphasis, links, wrapping tables, and code on macOS](docs/screenshot.png)
 
@@ -14,6 +14,7 @@ Markdown View is a small, read-only desktop app for **macOS and Linux**. It uses
 ## What it does
 
 - Renders headings, bold, italic, strikethrough, quotes, lists, task lists, code, links, tables with wrapping cells, and local images.
+- On macOS, draws [Mermaid](https://mermaid.js.org) diagrams from ` ```mermaid ` code blocks, in light or dark to match the system. Quick Look and Linux show their source.
 - Lets you select and copy text, search within a document, and adjust the text size.
 - Switches between rendered content and read-only, monospace Markdown source using **Show Markdown** / **Show Rendered** in the toolbar.
 - Opens multiple files in separate windows and resolves relative links against the document's folder.
@@ -93,7 +94,8 @@ The parser supports CommonMark syntax with GitHub-style tables, strikethrough, t
 - Local images fit within 640 × 480 points/pixels. Remote or missing images appear as linked descriptions, without automatic network requests.
 - Quick Look is sandboxed: macOS may prevent it from loading image files next to a document.
 - Links to local Markdown files open in the viewer. Web links open in your default browser.
-- In-document heading anchors, math, and diagrams are not implemented.
+- Mermaid diagrams are drawn by the bundled Mermaid 12.4.1 in an off-screen WebKit view, loaded only for documents that contain one. It has no network or file access, and runs Mermaid's strict mode, so labels are plain text and diagrams have no links or click actions. Invalid diagrams stay as code. Diagrams wider than the reading column are scaled down; Show Markdown shows their source, and search does not look inside them.
+- In-document heading anchors and math are not implemented.
 - Files must be UTF-8, optionally with a BOM, and at most 128 MB.
 
 ## Performance
@@ -153,7 +155,7 @@ On Fedora, the build dependencies are `gcc make pkgconf-pkg-config gtk3-devel`. 
 
 ```sh
 make test                 # Shared renderer
-make test-native          # Native UI; also Quick Look controller on macOS
+make test-native          # Native UI; also Quick Look controller and Mermaid diagrams on macOS
 make test-terminal        # macOS embedded terminal and live preview integration
 ```
 
@@ -171,7 +173,7 @@ On macOS:
 
 `src/render.c` is the shared Markdown-to-text renderer. `src/native.m` supplies AppKit attributed text to both the macOS app and Quick Look extension. `src/linux.c` supplies the GTK interface. `scripts/` contains installation, signing, notarization, and release packaging; `.github/workflows/build.yml` builds, tests, and publishes downloads.
 
-Markdown parsing uses vendored [MD4C 0.5.2](https://github.com/mity/md4c), with its [MIT license](vendor/md4c/LICENSE.md). The macOS terminal statically links pinned Ghostty. The macOS app bundles the [Pi](https://github.com/earendil-works/pi) agent with ripgrep and fd, pinned and checksum-verified by `scripts/vendor-pi.sh`; there are no dependency installation steps inside the app. Claude Code and Codex are optional and installed separately.
+Markdown parsing uses vendored [MD4C 0.5.2](https://github.com/mity/md4c), with its [MIT license](vendor/md4c/LICENSE.md). On macOS, `scripts/vendor-mermaid.sh` fetches Mermaid at a pinned version and checksum; its licence and third-party notices ship in the app's `Resources/licenses`. The macOS terminal statically links pinned Ghostty. The macOS app bundles the [Pi](https://github.com/earendil-works/pi) agent with ripgrep and fd, pinned and checksum-verified by `scripts/vendor-pi.sh`; there are no dependency installation steps inside the app. Claude Code and Codex are optional and installed separately.
 
 ## Apple signing setup
 

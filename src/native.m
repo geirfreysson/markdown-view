@@ -1,6 +1,7 @@
 #import "native.h"
 #include "render.h"
 
+NSAttributedStringKey const MdvDiagramAttribute=@"MdvDiagram";
 @interface MdvCell : NSObject
 @property NSMutableAttributedString *text;
 @property unsigned row, column, alignment;
@@ -106,6 +107,7 @@ static int nativeSink(const char *bytes, size_t length, const MdvStyle *style, v
         NSString *text=[[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding]; if(!text) return -1;
         NSMutableDictionary *a=[attributes(r,style) mutableCopy];
         NSMutableAttributedString *output=r.cell?r.cell.text:r.output;
+        if(style->flags&MDV_DIAGRAM) a[MdvDiagramAttribute]=@(style->code_block);
         if(style->link) {
             NSURL *url=resolveURL([NSString stringWithUTF8String:style->link],r.base);
             if(style->flags&MDV_IMAGE) {
@@ -164,6 +166,12 @@ void mdv_update_reading_layout(NSTextView *view) {
     [view.textStorage enumerateAttribute:NSParagraphStyleAttributeName inRange:NSMakeRange(0,view.string.length) options:0 usingBlock:^(NSParagraphStyle *paragraph, NSRange range, BOOL *stop) {
         (void)range; (void)stop;
         for(NSTextBlock *block in paragraph.textBlocks) if([block isKindOfClass:NSTextTableBlock.class]) minimum=MAX(minimum,[((NSTextTableBlock *)block).table valueForDimension:NSTextBlockMinimumWidth]);
+    }];
+    /* Narrow windows scroll sideways to a wide image or diagram instead of clipping it. */
+    [view.textStorage enumerateAttribute:NSAttachmentAttributeName inRange:NSMakeRange(0,view.string.length) options:0 usingBlock:^(NSTextAttachment *attachment, NSRange range, BOOL *stop) {
+        (void)stop; if(!attachment) return;
+        NSParagraphStyle *paragraph=[view.textStorage attribute:NSParagraphStyleAttributeName atIndex:range.location effectiveRange:NULL];
+        if(!paragraph.textBlocks.count) minimum=MAX(minimum,attachment.bounds.size.width+paragraph.headIndent+8);
     }];
     ((MdvTextView *)view).minimumReadingWidth=minimum;
     [view setFrameSize:view.frame.size];

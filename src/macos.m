@@ -3,6 +3,7 @@
 #import <mach/mach.h>
 #import "native.h"
 #import "terminal.h"
+#import "diagram.h"
 
 static CFAbsoluteTime launchStart;
 static BOOL profileLaunch;
@@ -37,7 +38,14 @@ static double physicalMemoryMiB(void) {
 @property BOOL closed;
 @property NSUInteger liveRefresh;
 @property NSString *refreshError;
+@property BOOL hasDiagrams;
+@property NSView *signInPanel;
+@property NSTextField *signInProblem;
 - (void)edit:(id)sender;
+- (NSView *)makeSignInPanel;
+- (void)showSignIn:(NSString *)problem;
+- (void)signInAnthropic:(id)sender;
+- (void)signInOther:(id)sender;
 - (void)hideTerminal:(id)sender;
 - (void)stopTerminal:(id)sender;
 - (void)restartTerminal:(id)sender;
@@ -131,7 +139,12 @@ static double physicalMemoryMiB(void) {
                     NSAlert *alert=[NSAlert new]; alert.messageText=@"Unable to open Markdown file"; alert.informativeText=error.localizedDescription?:@"The file could not be read.";
                     [alert beginSheetModalForWindow:self.window completionHandler:nil]; return;
                 }
-                self.source=source; self.rendered=rendered;
+                self.source=source; self.hasDiagrams=mdv_has_diagrams(rendered);
+                __weak Viewer *weak=self;
+                self.rendered=mdv_apply_diagrams(rendered,[self darkAppearance],size/15,^(NSAttributedString *drawn) {
+                    Viewer *owner=weak; if(!owner || generation!=owner.generation || owner.closed) return;
+                    owner.rendered=drawn; if(!owner.showsSource) [owner redisplayKeepingPosition];
+                });
                 self.hasDocument=YES; self.viewButton.enabled=YES; self.editButton.enabled=YES; self.refreshError=nil;
                 [self displayDocument];
                 if(refreshing) {
@@ -149,6 +162,15 @@ static double physicalMemoryMiB(void) {
             });
         }
     });
+}
+- (BOOL)darkAppearance {
+    return [[self.text.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua];
+}
+- (void)redisplayKeepingPosition {
+    NSClipView *clip=self.text.enclosingScrollView.contentView; NSPoint position=clip.bounds.origin;
+    [self displayDocument];
+    [self.text.layoutManager ensureLayoutForTextContainer:self.text.textContainer];
+    [clip scrollToPoint:position]; [self.text.enclosingScrollView reflectScrolledClipView:clip];
 }
 - (void)displayDocument {
     NSRange selection=self.text.selectedRange;
@@ -172,6 +194,7 @@ static double physicalMemoryMiB(void) {
     self.terminalDocument.stringValue=[NSString stringWithFormat:@"%@: %@",self.terminal.usesDocumentContext?@"Editing":@"Document (context off)",self.url.lastPathComponent?:@""];
     self.terminalDocument.toolTip=self.url.path;
     self.stopButton.enabled=self.terminal.hasSession;
+    if(self.terminal.hasSession) self.signInPanel.hidden=YES;
     self.restartButton.enabled=self.terminal.hasSession;
 }
 - (void)prepareTerminal {
@@ -193,6 +216,11 @@ static double physicalMemoryMiB(void) {
     }
     NSView *view=self.terminal.view; controls.translatesAutoresizingMaskIntoConstraints=NO; view.translatesAutoresizingMaskIntoConstraints=NO;
     [self.terminalPanel addSubview:controls]; [self.terminalPanel addSubview:view];
+    NSView *signIn=self.signInPanel=[self makeSignInPanel]; signIn.hidden=YES;
+    signIn.translatesAutoresizingMaskIntoConstraints=NO; [self.terminalPanel addSubview:signIn];
+    [NSLayoutConstraint activateConstraints:@[
+        [signIn.topAnchor constraintEqualToAnchor:view.topAnchor], [signIn.bottomAnchor constraintEqualToAnchor:view.bottomAnchor],
+        [signIn.leadingAnchor constraintEqualToAnchor:view.leadingAnchor], [signIn.trailingAnchor constraintEqualToAnchor:view.trailingAnchor]]];
     [NSLayoutConstraint activateConstraints:@[
         [controls.heightAnchor constraintEqualToConstant:28],
         [controls.topAnchor constraintEqualToAnchor:self.terminalPanel.topAnchor constant:6],
@@ -205,8 +233,50 @@ static double physicalMemoryMiB(void) {
     __weak Viewer *weak=self;
     self.terminal.documentChanged=^{ [weak refreshFromDisk]; };
     self.terminal.sessionChanged=^{ [weak updateTerminalStatus]; };
+    self.terminal.signInNeeded=^(NSString *problem) { [weak showSignIn:problem]; };
 }
 - (void)settings:(id)sender { (void)sender; mdv_terminal_settings(self.window); }
+// Shown when the built-in Pi has no model provider: choices that run Pi's own sign-in.
+- (NSView *)makeSignInPanel {
+    NSView *panel=[NSView new]; panel.wantsLayer=YES; panel.layer.backgroundColor=NSColor.windowBackgroundColor.CGColor;
+    NSTextField *title=[NSTextField labelWithString:@"Sign in to start Pi"]; title.font=[NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
+    NSTextField *hint=[NSTextField wrappingLabelWithString:@"Pi, the built-in agent, uses your own AI account or API key. The sign-in is saved on this Mac, for Markdown View only. Pi edits files and runs commands without asking first."];
+    hint.textColor=NSColor.secondaryLabelColor;
+    self.signInProblem=[NSTextField wrappingLabelWithString:@""]; self.signInProblem.textColor=NSColor.systemRedColor;
+    NSStackView *choices=[NSStackView new]; choices.spacing=12; choices.alignment=NSLayoutAttributeTop; choices.distribution=NSStackViewDistributionFillEqually;
+    NSArray *options=@[@[@"Sign in with ChatGPT",@"Use a ChatGPT Plus, Pro or Business plan.",NSStringFromSelector(@selector(signInChatGPT:))],
+        @[@"Use an Anthropic API Key",@"Pay as you go, with a key from the Anthropic Console.",NSStringFromSelector(@selector(signInAnthropic:))],
+        @[@"Other Provider…",@"Open Pi, then type /login to choose from all its providers.",NSStringFromSelector(@selector(signInOther:))]];
+    for(NSArray *option in options) {
+        NSButton *button=[NSButton buttonWithTitle:option[0] target:self action:NSSelectorFromString(option[2])];
+        if(option==options.firstObject) button.keyEquivalent=@"\r";
+        NSTextField *detail=[NSTextField wrappingLabelWithString:option[1]]; detail.font=[NSFont systemFontOfSize:11]; detail.textColor=NSColor.secondaryLabelColor;
+        NSStackView *choice=[NSStackView stackViewWithViews:@[button,detail]]; choice.orientation=NSUserInterfaceLayoutOrientationVertical; choice.alignment=NSLayoutAttributeLeading; choice.spacing=4;
+        [choices addArrangedSubview:choice];
+    }
+    NSButton *other=[NSButton buttonWithTitle:@"Use Claude Code or Codex Instead…" target:self action:@selector(settings:)];
+    NSStackView *stack=[NSStackView stackViewWithViews:@[title,hint,self.signInProblem,choices,other]];
+    stack.orientation=NSUserInterfaceLayoutOrientationVertical; stack.alignment=NSLayoutAttributeLeading; stack.spacing=10;
+    [stack setCustomSpacing:16 afterView:self.signInProblem]; [stack setCustomSpacing:16 afterView:choices];
+    stack.translatesAutoresizingMaskIntoConstraints=NO; [panel addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.topAnchor constraintEqualToAnchor:panel.topAnchor constant:20],
+        [stack.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor constant:24],
+        [stack.trailingAnchor constraintLessThanOrEqualToAnchor:panel.trailingAnchor constant:-24],
+        [stack.widthAnchor constraintLessThanOrEqualToConstant:720],
+        [choices.widthAnchor constraintEqualToAnchor:stack.widthAnchor],
+        [hint.widthAnchor constraintEqualToAnchor:stack.widthAnchor]]];
+    NSLayoutConstraint *wide=[stack.widthAnchor constraintEqualToConstant:720]; wide.priority=NSLayoutPriorityDefaultLow; wide.active=YES;
+    return panel;
+}
+- (void)showSignIn:(NSString *)problem {
+    self.signInProblem.stringValue=problem?:@""; self.signInProblem.hidden=!problem.length;
+    self.signInPanel.hidden=NO; [self updateTerminalStatus];
+}
+- (void)signInWith:(NSString *)provider apiKey:(BOOL)apiKey { self.signInPanel.hidden=YES; [self.terminal signInTo:provider withAPIKey:apiKey]; }
+- (void)signInChatGPT:(id)sender { (void)sender; [self signInWith:@"openai-codex" apiKey:NO]; }
+- (void)signInAnthropic:(id)sender { (void)sender; [self signInWith:@"anthropic" apiKey:YES]; }
+- (void)signInOther:(id)sender { (void)sender; self.signInPanel.hidden=YES; [self.terminal startWithoutSignIn]; }
 - (void)edit:(id)sender {
     (void)sender; if(!self.hasDocument) return;
     [self prepareTerminal];
@@ -272,7 +342,17 @@ static void menuItem(NSMenu *menu, NSString *title, SEL action, NSString *key, N
     NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:title action:action keyEquivalent:key]; item.keyEquivalentModifierMask=modifiers; [menu addItem:item];
 }
 @implementation AppDelegate
-- (instancetype)init { if((self=[super init])) _viewers=[NSMutableArray new]; return self; }
+- (instancetype)init {
+    if((self=[super init])) {
+        _viewers=[NSMutableArray new];
+        // Diagrams are drawn for the current light or dark appearance; redraw when it changes.
+        [NSApp addObserver:self forKeyPath:@"effectiveAppearance" options:0 context:NULL];
+    } return self;
+}
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    (void)path; (void)object; (void)change; (void)context;
+    dispatch_async(dispatch_get_main_queue(),^{ for(Viewer *viewer in self.viewers) if(viewer.hasDiagrams) [viewer refreshFromDisk]; });
+}
 - (void)applicationWillFinishLaunching:(NSNotification *)note {
     (void)note; NSMenu *main=[NSMenu new]; NSApp.mainMenu=main;
     NSMenu *app=[NSMenu new], *file=[NSMenu new], *edit=[NSMenu new], *view=[NSMenu new], *window=[NSMenu new];

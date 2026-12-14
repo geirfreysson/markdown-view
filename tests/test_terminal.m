@@ -94,15 +94,38 @@ static void verifyBundledPi(Viewer *viewer, NSString *directory) {
     assert([environment[@"PI_CODING_AGENT_DIR"] isEqualToString:settings] && !environment[@"PI_PACKAGE_DIR"]);
     NSString *tools=[environment[@"PATH"] componentsSeparatedByString:@":"].firstObject;
     for(NSString *tool in @[@"rg",@"fd"]) assert([[NSFileManager defaultManager] isExecutableFileAtPath:[tools stringByAppendingPathComponent:tool]]);
+    // Without a provider, Edit offers sign-in choices instead of starting Pi.
     [viewer edit:nil];
-    assert(await(^BOOL { return viewer.terminal.running && [viewer.terminal.status isEqualToString:@"Pi"]; }));
-    BOOL ready=await(^BOOL { return [viewer.terminal.screenText rangeOfString:@"/login" options:NSCaseInsensitiveSearch].location!=NSNotFound; });
-    if(!ready) fprintf(stderr,"Pi screen: %s\n",viewer.terminal.screenText.UTF8String);
-    assert(ready && viewer.terminal.running);
+    BOOL offered=await(^BOOL { return !viewer.signInPanel.hidden; });
+    if(!offered) fprintf(stderr,"No sign-in panel. Status: %s; session %d; running %d\nScreen: %s\n",viewer.terminal.status.UTF8String,viewer.terminal.hasSession,viewer.terminal.running,viewer.terminal.screenText.UTF8String);
+    assert(offered);
+    assert(!viewer.terminal.hasSession && [viewer.terminal.status isEqualToString:@"Sign in to start Pi"] && viewer.signInProblem.hidden);
+    // Pi's own sign-in runs in the terminal; a saved key then starts Pi (offline: the key is not checked).
+    [viewer signInAnthropic:nil];
+    assert(viewer.signInPanel.hidden && viewer.terminal.running);
+    BOOL asked=await(^BOOL { return [viewer.terminal.screenText rangeOfString:@"key" options:NSCaseInsensitiveSearch].location!=NSNotFound; });
+    if(!asked) fprintf(stderr,"Pi sign-in screen: %s\n",viewer.terminal.screenText.UTF8String);
+    assert(asked);
+    type(viewer.terminal,@"sk-ant-mdv-test\r");
+    BOOL started=await(^BOOL { return viewer.terminal.running && [viewer.terminal.status isEqualToString:@"Pi"] && [viewer.terminal.screenText containsString:@"v1."]; });
+    if(!started) fprintf(stderr,"Pi screen: %s\nStatus: %s\n",viewer.terminal.screenText.UTF8String,viewer.terminal.status.UTF8String);
+    assert(started && viewer.signInPanel.hidden && ![viewer.terminal.screenText containsString:@"No models available"]);
+    NSString *auth=[NSString stringWithContentsOfFile:[settings stringByAppendingPathComponent:@"auth.json"] encoding:NSUTF8StringEncoding error:nil];
+    assert([auth containsString:@"anthropic"]);
     pump(0.3); NSView *view=viewer.window.contentView;
     NSBitmapImageRep *bitmap=[view bitmapImageRepForCachingDisplayInRect:view.bounds];
     [view cacheDisplayInRect:view.bounds toBitmapImageRep:bitmap];
     [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:@"build/pi-preview.png" atomically:YES];
+    [viewer stopTerminal:nil];
+    // A fresh settings folder: "Other Provider…" opens Pi unsigned, for its own /login.
+    setenv("MDV_PI_DIR",[settings stringByAppendingString:@" 2"].UTF8String,1);
+    [viewer edit:nil];
+    assert(await(^BOOL { return !viewer.signInPanel.hidden; }));
+    view=viewer.window.contentView; bitmap=[view bitmapImageRepForCachingDisplayInRect:view.bounds];
+    [view cacheDisplayInRect:view.bounds toBitmapImageRep:bitmap];
+    [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:@"build/pi-sign-in.png" atomically:YES];
+    [viewer signInOther:nil];
+    assert(await(^BOOL { return viewer.terminal.running && [viewer.terminal.screenText containsString:@"/login"]; }));
     [viewer stopTerminal:nil];
     unsetenv("PI_PACKAGE_DIR");
 }

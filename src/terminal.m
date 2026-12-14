@@ -102,6 +102,37 @@ void mdv_resolve_agent(NSString *agent, NSString *override, void (^completion)(N
     });
 }
 
+void mdv_pi_ready(NSString *pi, NSDictionary *environment, void (^completion)(BOOL)) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        @autoreleasepool {
+            // `pi --list-models` prints a table of models only when a provider is signed in or has a key.
+            NSMutableDictionary *env=[environment mutableCopy]; env[@"PI_OFFLINE"]=@"1";
+            NSTask *task=[NSTask new]; task.executableURL=[NSURL fileURLWithPath:pi]; task.arguments=@[@"--list-models"];
+            task.environment=env; task.currentDirectoryURL=[NSURL fileURLWithPath:NSHomeDirectory()];
+            NSPipe *output=[NSPipe pipe]; task.standardOutput=output;
+            task.standardError=NSFileHandle.fileHandleWithNullDevice; task.standardInput=NSFileHandle.fileHandleWithNullDevice;
+            BOOL ready=YES; // If Pi can't tell us, it explains for itself once started.
+            if([task launchAndReturnError:nil]) {
+                __block NSData *data=nil; dispatch_semaphore_t read=dispatch_semaphore_create(0);
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{ data=[output.fileHandleForReading readDataToEndOfFile]; dispatch_semaphore_signal(read); });
+                if(dispatch_semaphore_wait(read,dispatch_time(DISPATCH_TIME_NOW,10*NSEC_PER_SEC))) { [task terminate]; dispatch_semaphore_wait(read,DISPATCH_TIME_FOREVER); }
+                else {
+                    [task waitUntilExit];
+                    NSString *text=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+                    // Otherwise it prints a warning, also on standard output, and still exits with 0.
+                    BOOL table=NO;
+                    for(NSString *line in [text componentsSeparatedByString:@"\n"]) {
+                        NSArray *words=[line componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+                        words=[words filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]];
+                        if(words.count>=2 && [words[0] isEqualToString:@"provider"] && [words[1] isEqualToString:@"model"]) table=YES;
+                    }
+                    if(task.terminationStatus==0) ready=table;
+                }
+            }
+            dispatch_async(dispatch_get_main_queue(),^{ completion(ready); });
+        }
+    });
+}
 BOOL mdv_document_context_enabled(void) {
     id value=[NSUserDefaults.standardUserDefaults objectForKey:@"TerminalDocumentContext"];
     return value?[value boolValue]:YES;
@@ -251,6 +282,9 @@ BOOL mdv_terminal_settings(NSWindow *parent) {
 @property dispatch_source_t directoryWatch;
 @property (copy) dispatch_block_t pendingChange;
 @property NSDictionary *fileSignature;
+@property NSString *piPath;
+@property NSDictionary *piEnvironment;
+@property BOOL signingIn;
 - (void)watchDocument;
 - (void)stopWatching;
 - (void)sessionExited;
@@ -479,7 +513,18 @@ static BOOL initializeTerminal(void) {
     self.view=self.terminal; self.status=@"Ready";
 }
 - (void)notify { if(self.sessionChanged) self.sessionChanged(); }
-- (void)startForDocument:(NSURL *)url {
+- (void)startForDocument:(NSURL *)url { [self startForDocument:url checkSignIn:YES problem:nil]; }
+- (void)startWithoutSignIn { if(self.documentURL) [self startForDocument:self.documentURL checkSignIn:NO problem:nil]; }
+- (void)signInTo:(NSString *)provider withAPIKey:(BOOL)apiKey {
+    if(!self.piPath || !self.documentURL) return;
+    NSMutableString *command=[NSMutableString stringWithFormat:@"exec %@ auth login %@",mdv_shell_quote(self.piPath),mdv_shell_quote(provider)];
+    if(apiKey) [command appendString:@" --api-key"];
+    ++self.generation;
+    if([self startCommand:command directory:self.documentURL.URLByDeletingLastPathComponent environment:self.piEnvironment]) {
+        self.signingIn=YES; self.status=@"Signing in to Pi…"; [self focusTerminal]; [self notify];
+    }
+}
+- (void)startForDocument:(NSURL *)url checkSignIn:(BOOL)check problem:(NSString *)problem {
     (void)self.view; if(self.hasSession) { [self focusTerminal]; return; }
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
     NSString *agent=mdv_selected_agent();
@@ -489,16 +534,30 @@ static BOOL initializeTerminal(void) {
     mdv_resolve_agent(agent,[defaults stringForKey:agentKey(agent)],^(NSString *path,NSDictionary *env,NSString *error) {
         MdvTerminalController *owner=weak; if(!owner || generation!=owner.generation) return;
         if(error) { owner.hasSession=NO; owner.status=error; [owner notify]; return; }
-        mdv_prepare_agent(agent,path,url,env,owner.usesDocumentContext,^(NSArray<NSString *> *arguments,NSString *contextError) {
-            MdvTerminalController *current=weak; if(!current || generation!=current.generation) return;
-            if(contextError) { current.hasSession=NO; current.status=contextError; [current notify]; return; }
-            NSMutableString *command=[NSMutableString stringWithFormat:@"exec %@",mdv_shell_quote(path)];
-            for(NSString *argument in arguments) [command appendFormat:@" %@",mdv_shell_quote(argument)];
-            if([current startCommand:command directory:url.URLByDeletingLastPathComponent environment:env]) {
-                current.status=agentName(agent);
-                [current watchDocument]; [current focusTerminal]; [current notify];
-            }
-        });
+        if(check && [agent isEqualToString:@"pi"] && owner.signInNeeded) {
+            mdv_pi_ready(path,env,^(BOOL ready) {
+                MdvTerminalController *current=weak; if(!current || generation!=current.generation) return;
+                if(ready) { [current launch:agent path:path environment:env document:url generation:generation]; return; }
+                current.piPath=path; current.piEnvironment=env;
+                current.hasSession=NO; current.status=@"Sign in to start Pi"; [current notify];
+                current.signInNeeded(problem);
+            });
+            return;
+        }
+        [owner launch:agent path:path environment:env document:url generation:generation];
+    });
+}
+- (void)launch:(NSString *)agent path:(NSString *)path environment:(NSDictionary *)env document:(NSURL *)url generation:(NSUInteger)generation {
+    __weak MdvTerminalController *weak=self;
+    mdv_prepare_agent(agent,path,url,env,self.usesDocumentContext,^(NSArray<NSString *> *arguments,NSString *contextError) {
+        MdvTerminalController *current=weak; if(!current || generation!=current.generation) return;
+        if(contextError) { current.hasSession=NO; current.status=contextError; [current notify]; return; }
+        NSMutableString *command=[NSMutableString stringWithFormat:@"exec %@",mdv_shell_quote(path)];
+        for(NSString *argument in arguments) [command appendFormat:@" %@",mdv_shell_quote(argument)];
+        if([current startCommand:command directory:url.URLByDeletingLastPathComponent environment:env]) {
+            current.status=agentName(agent);
+            [current watchDocument]; [current focusTerminal]; [current notify];
+        }
     });
 }
 - (BOOL)startCommand:(NSString *)command directory:(NSURL *)directory environment:(NSDictionary *)environment {
@@ -529,7 +588,18 @@ static BOOL initializeTerminal(void) {
     if(self.running) { [self.terminal syncSize]; ghostty_surface_set_focus(self.terminal.surface,true); }
     [self notify]; return self.running;
 }
-- (void)sessionExited { if(self.running && self.documentURL && self.documentChanged) self.documentChanged(); self.running=NO; self.status=@"Session ended — Restart to open a new session"; [self stopWatching]; [self notify]; }
+- (void)sessionExited {
+    if(self.signingIn) {
+        // Start Pi if the sign-in worked; otherwise offer the choices again.
+        self.signingIn=NO; self.running=NO;
+        dispatch_async(dispatch_get_main_queue(),^{
+            if(!self.documentURL) return;
+            [self stop];
+            [self startForDocument:self.documentURL checkSignIn:YES problem:@"Pi isn’t signed in yet. Try again, or choose another way."];
+        });
+        return;
+    }
+    if(self.running && self.documentURL && self.documentChanged) self.documentChanged(); self.running=NO; self.status=@"Session ended — Restart to open a new session"; [self stopWatching]; [self notify]; }
 - (void)stop {
     ++self.generation; [self stopWatching];
     ghostty_surface_t surface=self.terminal.surface; self.terminal.surface=NULL;

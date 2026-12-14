@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <limits.h>
+#include <strings.h>
 #include "entities.h"
 #define DEPTH 256
 
@@ -13,7 +14,7 @@ typedef struct {
     MdvSink sink; void *context; MdvStyle style;
     Block blocks[DEPTH]; unsigned depth;
     MdvStyle spans[DEPTH]; char *owned_links[DEPTH]; unsigned span_depth;
-    unsigned trailing, column, row, image_depth;
+    unsigned trailing, column, row, image_depth, code_blocks;
     char *alt; size_t alt_size; char *image;
 } Render;
 static int emit(Render *r, const char *s, size_t n) {
@@ -41,7 +42,13 @@ static int enter_block(MD_BLOCKTYPE type, void *detail, void *ctx) {
     case MD_BLOCK_H: if(gap(r,1)) return -1; r->style.heading=((MD_BLOCK_H_DETAIL*)detail)->level; break;
     case MD_BLOCK_P: if(r->depth<2 || r->blocks[r->depth-2].type!=MD_BLOCK_LI) { if(gap(r,1)) return -1; } break;
     case MD_BLOCK_QUOTE: r->style.flags|=MDV_QUOTE; r->style.indent++; break;
-    case MD_BLOCK_CODE: if(gap(r,1)) return -1; r->style.flags|=MDV_CODE|MDV_CODE_BLOCK; break;
+    case MD_BLOCK_CODE: {
+        if(gap(r,1)) return -1;
+        MD_ATTRIBUTE lang=((MD_BLOCK_CODE_DETAIL*)detail)->lang;
+        r->style.flags|=MDV_CODE|MDV_CODE_BLOCK; r->style.code_block=++r->code_blocks;
+        if(lang.size==7 && !strncasecmp(lang.text,"mermaid",7)) r->style.flags|=MDV_DIAGRAM;
+        break;
+    }
     case MD_BLOCK_UL: case MD_BLOCK_OL:
         if(gap(r,1)) return -1;
         r->style.indent++;
